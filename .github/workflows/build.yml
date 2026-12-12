@@ -1,0 +1,82 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Core tests
+        run: |
+          cmake -B build -DIG_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+
+  macos:
+    needs: tests
+    # GitHub'ın macOS makineleri bazen dolu oluyor: iki tür dene, biri yeter
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: "Configure (universal - Apple Silicon + Intel/Rosetta)"
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DIG_BUILD_TESTS=OFF -DIG_BUILD_SNAPSHOT=ON
+      - name: Build
+        run: cmake --build build --config Release --target Igne_VST3 Igne_AU IgneSnapshot -j4
+      - name: UI snapshot
+        continue-on-error: true
+        run: |
+          mkdir -p shots
+          ./build/IgneSnapshot_artefacts/Release/IgneSnapshot "$PWD/shots"
+      - uses: actions/upload-artifact@v5
+        continue-on-error: true
+        with:
+          name: snapshots-${{ matrix.runner }}
+          path: shots
+      - name: Validate AU
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Igne_artefacts/Release/AU/Igne.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Ig01 Igne | tail -20
+      - name: Sign (ad-hoc) and package
+        run: |
+          A=build/Igne_artefacts/Release
+          codesign --force --deep -s - "$A/VST3/Igne.vst3"
+          codesign --force --deep -s - "$A/AU/Igne.component"
+          mkdir -p dist
+          ditto "$A/VST3/Igne.vst3" dist/Igne.vst3
+          ditto "$A/AU/Igne.component" dist/Igne.component
+          cp README.md dist/KURULUM.md
+          lipo -info "$A/VST3/Igne.vst3/Contents/MacOS/Igne"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Igne-mac-${{ matrix.runner }}
+          path: dist
+
+  windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -B build -DIG_BUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build build --config Release --target Igne_VST3
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -r build/Igne_artefacts/Release/VST3/Igne.vst3 dist/
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Igne-windows
+          path: dist
