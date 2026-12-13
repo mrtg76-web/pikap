@@ -104,6 +104,53 @@ int main()
         check(c.size() >= 66, "tarama: nokta sayisi (800 Hz–40 kHz)", (double) c.size(), 69);
     }
 
+    // IMD: 60 Hz + 4 kHz (4:1), 4 kHz genliği m ile modüle (yan bantlar m/2) -> IMD = m/2·√2
+    auto imdSig = [&](double secs, double m, double sign) {
+        const int n = (int) (secs * fs);
+        L.assign((size_t) n, 0); R.assign((size_t) n, 0);
+        double p1 = 0, p2 = 0;
+        for (int i = 0; i < n; ++i) {
+            const double t = i / fs, sp = 1 + 0.001 * std::sin(2 * kPi * 0.555 * t);
+            p1 += 2 * kPi * 60 * sp / fs; p2 += 2 * kPi * 4000 * sp / fs;
+            const double v = 0.2 * std::sin(p1) + 0.05 * (1 + m * std::sin(p1)) * std::sin(p2);
+            L[(size_t) i] = (float) v; R[(size_t) i] = (float) (sign * v * 0.97);
+        }
+    };
+    imdSig(3, 0.02, 1);
+    d = ig::detect(L.data() + L.size() - 19200, R.data() + R.size() - 19200, 19200, fs);
+    near("imd detect: f1", d.freq, 60, 1.5);
+    near("imd detect: f2", d.f2, 4000, 10);
+    near("imd detect: f2 seviye", d.f2RelDb, -12, 1);
+    check(d.corr > 0.9, "imd detect: yanal (korelasyon +)", d.corr, 1);
+    {
+        const int n = (int) (1.5 * fs);
+        auto m = ig::analyzeImd(L.data() + L.size() - n, R.data() + R.size() - n, n, fs, d.freq, d.f2);
+        check(m.valid, "imd yanal: gecerli", 0, 0);
+        near("imd yanal: sol %", m.imdL, 1.414, 0.05);
+        near("imd yanal: sag %", m.imdR, 1.414, 0.05);
+        near("imd yanal: oran dB", m.ratioDb, 12, 0.5);
+        check(!m.vertical, "imd yanal: dikey degil", m.imdVert, 0);
+    }
+    imdSig(3, 0.008, -1);
+    d = ig::detect(L.data() + L.size() - 19200, R.data() + R.size() - 19200, 19200, fs);
+    check(d.corr < -0.9, "imd detect: dikey (korelasyon -)", d.corr, -1);
+    {
+        const int n = (int) (1.5 * fs);
+        auto m = ig::analyzeImd(L.data() + L.size() - n, R.data() + R.size() - n, n, fs, d.freq, d.f2);
+        check(m.vertical, "imd dikey: dikey", m.imdVert, 0);
+        near("imd dikey: dikey bilesen %", m.imdVert, 0.566, 0.03);
+        near("imd dikey: sol %", m.imdL, 0.566, 0.03);
+    }
+
+    // Dikey 1 kHz: kanallar ters fazlı, H2 %1,2
+    tone(L, R, fs, 4, 1000, ig::Both, 0.2, 0.012, 0.012, -200, 1);
+    for (auto& v : R) v = -v;
+    d = ig::detect(L.data() + L.size() - 19200, R.data() + R.size() - 19200, 19200, fs);
+    check(d.channel == ig::Both && d.corr < -0.9, "dikey 1k: iki kanal, ters faz", d.corr, -1);
+    r = ig::analyzeTone(L.data(), R.data(), (int) L.size(), fs, d.freq, ig::Both, 10, 1000, false);
+    near("dikey 1k: H2 sol %", r.h2L, 1.2, 0.03);
+    near("dikey 1k: H2 sag %", r.h2R, 1.2, 0.03);
+
     // Parabol
     auto p = ig::fitParabola({ { 0, 1.05 }, { 3, 0.575 }, { 6, 0.875 } });
     near("parabol tepe", p.vertex(), 3.33, 0.05);

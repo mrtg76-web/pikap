@@ -23,10 +23,12 @@ Paket hem Apple Silicon hem Intel/Rosetta için derlenir.
 1. Phono preamp çıkışını ses kartının stereo girişine bağla.
 2. Bir audio kanal aç, girişini o stereo girişe ayarla, **Monitor**'u **In** yap.
 3. Kanala **Igne**'yi efekt olarak ekle. Önüne başka efekt koyma.
-4. Kazancı, en yüksek parçalarda (100 µm izleme tonu) sağ üstteki göstergeler kırmızıya dönmeyecek şekilde ayarla. Yaklaşık −6 dBFS tepe yeterli.
+4. Kazancı, en yüksek parçalarda (100 µm izleme tonu ya da genlik taramasının sonu) sağ üstteki göstergeler kırmızıya dönmeyecek şekilde ayarla. Yaklaşık −6 dBFS tepe yeterli. Sinyal tam ölçeğe ulaşırsa üstte kırmızı **KIRPILMA** uyarısı çıkar ve o anki ölçüm kaydedilmez: kırpılmış sinyalde THD ve harmonik değerleri anlamsızdır.
 5. 96 kHz örnekleme hızı önerilir: frekans taraması yaklaşık 45 kHz'e kadar ölçülür. 44,1 ya da 48 kHz'te 20 kHz'e kadar ölçülür.
 
 ## Kullanım
+
+Üstteki **Plak** düğmesiyle kullandığın test plağını seç: *Ortofon Test Record* ya da *Ultimate Analogue Test LP* (Analogue Productions). Seçim yalnızca parça numaralarını ve yönergeleri değiştirir; sinyaller her iki plakta da kendiliğinden tanınır.
 
 Sağ üstte, o an çalan sinyalin ne olarak tanındığı yazar: *1 kHz referans tonu · sol kanal*, *315 Hz izleme testi*, *Frekans taraması · sağ kanal · 4,3 kHz* ya da *Sinyal yok*.
 
@@ -52,8 +54,19 @@ Ayarı adım adım ölçmek için:
 
 Ortofon Test Record'da intermodülasyon (IMD) parçası yok; VTA serisi bu yüzden 2. harmoniğe dayanır. Seride belirgin bir minimum çıkmazsa, plak VTA'ya yeterince duyarlı değildir; son kararı kulakla ver.
 
+### VTA için dikey ölçümler (Ultimate Analogue Test LP)
+Bu plakta VTA'ya Ortofon'daki tek kanallı tonlardan çok daha duyarlı iki parça var. İkisi de çalındığında Canlı panel kendi görünümüne geçer:
+- **IMD (1. yüz 9. parça, 60 Hz + 4 kHz, 4:1):** 4 kHz tonunun çevresindeki 4 kHz ± 60/120/180 Hz yan bantlarının toplam genliği, 4 kHz genliğine oranlanır. Eklenti sinyalin dikey mi yanal mı kesildiğini de kendisi bulur ve altta yazar.
+- **Dikey 1 kHz (2. yüz 4. parça):** Kanallar ters fazlıdır; hareketin tamamı dikeydir. 2. harmonik doğrudan VTA hatasını gösterir.
+
+Seri panelinde VTA seçiliyken **Ölçüt** düğmesi hangi değerin çizileceğini seçer: *IMD*, *H2 dikey* ya da *H2 tek kanal*. Bir noktayı kaydettiğinde o ayarda çalınan bütün ölçümler birlikte saklanır; ölçütü sonradan değiştirebilirsin. Her ayarda aynı parçaları çal.
+
+Hız ve wow & flutter, 1. yüz 10. parçadaki 3150 Hz tonundan (ya da 1. parçadaki 1 kHz mono tondan) ölçülür.
+
 ### İzleme · 315 Hz (9–14. parçalar)
 Her seviye çaldıkça tabloya eklenir (THD, 2.–20. harmonik). Altı seviye de çalındığında satırlar 50–100 µm olarak adlandırılır. %3'ün üzeri kırmızı. Hangi kanalın önce bozulduğuna göre anti-skating önerisi verilir: sağ kanal önce bozuluyorsa artır, sol kanal önce bozuluyorsa azalt (genel kural). Önce baskı kuvvetinin doğru olduğundan emin ol.
+
+Ultimate Analogue Test LP'de izleme testi tek parçadır (2. yüz 1. parça): 315 Hz tonu +12 dB'ye kadar sürekli yükselir. Seviye her 1,5 dB yükseldiğinde tabloya yeni bir satır eklenir; satırlar ilk seviyeye göre dB olarak etiketlenir.
 
 ### Frekans yanıtı ve kanal ayrımı (1–4. parçalar)
 Tarama ilerledikçe eğri çizilir, 1 kHz = 0 dB. Ölçüm, phono preamp'in RIAA eğrisi ve kafanın yük empedansı dahil tüm zincirin yanıtıdır.

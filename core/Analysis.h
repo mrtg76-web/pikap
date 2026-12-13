@@ -17,6 +17,9 @@ struct Detection {
     int channel = Both;      // tek kanal mı iki kanal mı
     double levelDb = -200;   // pencerenin RMS seviyesi (dBFS)
     double chDiffDb = 0;     // sol − sağ seviye farkı, baskın frekansta (dB)
+    double corr = 0;         // sol–sağ korelasyonu: +1 yanal (aynı faz), −1 dikey (ters faz)
+    double f2 = 0;           // baskın frekans 40–100 Hz ise 2,5–8 kHz bandındaki en güçlü ton
+    double f2RelDb = -200;   // f2'nin baskın tona göre seviyesi (dB)
 };
 Detection detect(const float* L, const float* R, int n, double fs);
 
@@ -39,6 +42,20 @@ struct ToneResult {
 // harmonics: hesaplanacak en yüksek harmonik. nominal: 1000 ya da 315 (0 = hız hesaplanmaz).
 ToneResult analyzeTone(const float* L, const float* R, int n, double fs, double fGuess,
                        int channel, int harmonics, double nominal, bool withWow);
+
+// SMPTE/IEC tipi intermodülasyon: düşük ton f1 (≈60 Hz) + yüksek ton f2 (≈4 kHz), 4:1.
+// IMD = f2 çevresindeki f2 ± k·f1 (k = 1..3) yan bantlarının toplam genliği / f2 genliği.
+struct ImdResult {
+    bool valid = false;
+    double f1 = 0, f2 = 0;
+    double ratioDb = 0;          // f1 / f2 seviye oranı (4:1 ≈ 12 dB)
+    double lvL = -200, lvR = -200; // f2 seviyesi (dBFS)
+    double imdL = 0, imdR = 0;   // kanal başına (%)
+    double imdVert = 0;          // (L − R)/2 bileşeninde: dikey hareket (%)
+    double imdLat = 0;           // (L + R)/2 bileşeninde: yanal hareket (%)
+    bool vertical = false;       // sinyal dikey kesilmiş (kanallar ters fazlı)
+};
+ImdResult analyzeImd(const float* L, const float* R, int n, double fs, double f1Guess, double f2Guess);
 
 // Frekans taramasını parça parça işleyip 1/12 oktavlık yanıt ve sızıntı eğrisi biriktirir.
 class SweepAccumulator {

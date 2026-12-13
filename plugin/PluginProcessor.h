@@ -13,15 +13,22 @@
 // Test plağı sinyalini canlı ölçen, sesi değiştirmeden geçiren efekt.
 class IgneProcessor : public juce::AudioProcessor, private juce::Thread {
 public:
-    enum Mode { None = 0, Ref, Track, Sweep, Other };
+    enum Mode { None = 0, Ref, Track, Sweep, Other, Vert, Imd, WowTone, Mono };
+    enum Plate { Ortofon = 0, Uatlp = 1 };
+    enum LiveKind { LiveRef = 0, LiveVert = 1, LiveImd = 2 };
     enum SeriesKind { Vta = 0, Azimuth = 1 };
 
     struct HistPt { double t; float xtL, xtR, h2L, h2R; };
-    struct TrackEntry { int seg; double level, thdL, thdR, speed; };
+    struct TrackEntry { int seg; double level, thdL, thdR, speed; double base = 0; };   // base: satırın ilk seviyesi
     struct SeriesPt {
         double x, h2L, h2R, xtLR, xtRL;
         double sdH2L = 0, sdH2R = 0, sdXtLR = 0, sdXtRL = 0;   // ortalamanın dağılımı
         double secsL = 0, secsR = 0;                            // ortalamaya giren süre
+        // VTA için ek ölçütler (yoksa NaN)
+        double vH2L = std::numeric_limits<double>::quiet_NaN(), vH2R = std::numeric_limits<double>::quiet_NaN();
+        double sdVL = 0, sdVR = 0;
+        double imdL = std::numeric_limits<double>::quiet_NaN(), imdR = std::numeric_limits<double>::quiet_NaN();
+        double sdIL = 0, sdIR = 0;
     };
 
     // Bir 1 kHz parçasının bir kez çalınması boyunca biriken ortalama
@@ -59,6 +66,14 @@ public:
         std::vector<ig::SweepAccumulator::Point> sweepL, sweepR;
         double sweepNow = 0;
         std::vector<SeriesPt> series[2];
+        int plate = Ortofon;
+        int liveKind = LiveRef;
+        double clipAt = -1e9;          // son kırpılma zamanı
+        bool haveVert = false, haveImd = false;
+        ig::ToneResult vert;           // dikey 1 kHz, son pencere
+        ig::ImdResult imd;             // IMD, son pencere
+        double timeVert = -1e9, timeImd = -1e9;
+        Play playVert, playImd, firstVert, firstImd;   // H = sol, X = sağ
         Play playL, playR;             // şu anki (ya da son) çalınış
         Play firstL, firstR;           // son kayıttan beri ilk çalınış (seri bunu kullanır)
         int countL = 0, countR = 0;
@@ -94,6 +109,7 @@ public:
     bool addSeriesPoint(int kind, double x, juce::String& why);
     void removeLastSeriesPoint(int kind);
     void resetAverages();
+    void setPlate(int p);
     void clearSeries(int kind);
     void clearTracks();
     void clearSweeps();
@@ -104,6 +120,7 @@ public:
 private:
     void run() override;
     void tick();
+    void resetAveragesLocked();
     void readLast(juce::int64 end, int n, std::vector<float>& L, std::vector<float>& R) const;
 
     // Halka tampon: ses iş parçacığı yazar, analiz iş parçacığı okur
@@ -117,7 +134,7 @@ private:
     int curKey = -1, segId = 0, sweepCh = ig::Left;
     juce::int64 segStart = 0, sweepFed = 0;
     std::deque<double> freqHist;
-    double lastSweepF = 0, lastWowAt = -1e9;
+    double lastSweepF = 0, lastWowAt = -1e9, f2Guess = 0;
     std::vector<float> tmpL, tmpR;
 
     mutable juce::CriticalSection stateLock;

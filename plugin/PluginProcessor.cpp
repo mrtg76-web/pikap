@@ -102,7 +102,11 @@ void IgneProcessor::tick()
         if (rising || stillSweep) { mode = Sweep; ch = rising && curKey / 10 != Sweep ? (d.chDiffDb >= 0 ? ig::Left : ig::Right) : sweepCh; lastSweepF = d.freq; }
         else if (!stable) mode = Other;
         else if (d.freq > 900 && d.freq < 1100 && d.channel != ig::Both) mode = Ref;
+        else if (d.freq > 900 && d.freq < 1100 && d.corr < -0.5) mode = Vert;
+        else if (d.freq > 900 && d.freq < 1100 && d.corr > 0.5) mode = Mono;
+        else if (d.freq > 2900 && d.freq < 3400 && d.channel == ig::Both) mode = WowTone;
         else if (d.freq > 280 && d.freq < 350 && d.channel == ig::Both) mode = Track;
+        else if (d.freq > 50 && d.freq < 70 && d.f2 > 3500 && d.f2 < 4500 && d.f2RelDb > -20 && d.f2RelDb < -4) { mode = Imd; f2Guess = d.f2; }
         else mode = Other;
     } else {
         freqHist.clear();
@@ -122,28 +126,66 @@ void IgneProcessor::tick()
     }
     const double segSecs = (double) (w - segStart) / sr;
 
-    ig::ToneResult toneNow, wowNow;
-    bool gotTone = false, gotWow = false;
+    ig::ToneResult toneNow, wowNow, vertNow;
+    ig::ImdResult imdNow;
+    bool gotTone = false, gotWow = false, gotVert = false, gotImd = false, clipped = false;
     TrackEntry tr {};
     bool gotTrack = false;
-
-    if (mode == Ref && segSecs > 1.2) {
-        const int n = (int) (sr * std::min(1.5, segSecs - 0.4));
-        readLast(w, n, tmpL, tmpR);
-        toneNow = ig::analyzeTone(tmpL.data(), tmpR.data(), n, sr, d.freq, d.channel, 10, 1000, false);
-        gotTone = toneNow.valid;
+    // pencerede tam ölçeğe yaklaşan örnek varsa ses kartı kırpıyor: ölçümü kaydetme
+    auto clipCheck = [&](int n) {
+        float m = 0;
+        for (int i = 0; i < n; ++i) m = std::max(m, std::max(std::abs(tmpL[(size_t) i]), std::abs(tmpR[(size_t) i])));
+        if (m >= 0.97f) clipped = true;
+        return m < 0.97f;
+    };
+    {
+        // her durumda son 0,2 sn'yi kırpmaya karşı denetle (uyarı için)
+        float m = 0;
+        readLast(w, nDet, tmpL, tmpR);
+        for (int i = 0; i < nDet; ++i) m = std::max(m, std::max(std::abs(tmpL[(size_t) i]), std::abs(tmpR[(size_t) i])));
+        if (m >= 0.97f) clipped = true;
+    }
+    auto wowFrom = [&](double nominal) {
         if (segSecs > 3.5 && now - lastWowAt > 1.0) {
             const int nw = (int) std::min<double>((double) maxBack, sr * std::min(10.0, segSecs - 0.4));
             readLast(w, nw, tmpL, tmpR);
-            wowNow = ig::analyzeTone(tmpL.data(), tmpR.data(), nw, sr, d.freq, d.channel, 3, 1000, true);
+            if (!clipCheck(nw)) return;
+            wowNow = ig::analyzeTone(tmpL.data(), tmpR.data(), nw, sr, d.freq, mode == Ref ? d.channel : ig::Left, 3, nominal, true);
             gotWow = wowNow.valid && wowNow.hasWow;
             lastWowAt = now;
         }
-    } else if (mode == Track && segSecs > 1.5) {
-        const int n = (int) (sr * std::min(3.0, segSecs - 0.4));
+    };
+
+    if ((mode == Vert || mode == Imd) && segSecs > 1.2) {
+        const int n = (int) (sr * std::min(1.5, segSecs - 0.4));
         readLast(w, n, tmpL, tmpR);
-        const auto r = ig::analyzeTone(tmpL.data(), tmpR.data(), n, sr, d.freq, ig::Both, 20, 315, false);
-        if (r.valid) { tr = { segId, 0.5 * (r.lvL + r.lvR), r.thdL, r.thdR, r.speedPct }; gotTrack = true; }
+        if (clipCheck(n)) {
+            if (mode == Vert) {
+                vertNow = ig::analyzeTone(tmpL.data(), tmpR.data(), n, sr, d.freq, ig::Both, 10, 1000, false);
+                gotVert = vertNow.valid;
+            } else {
+                imdNow = ig::analyzeImd(tmpL.data(), tmpR.data(), n, sr, d.freq, f2Guess);
+                gotImd = imdNow.valid;
+            }
+        }
+    } else if ((mode == WowTone || mode == Mono) && segSecs > 1.2) {
+        wowFrom(mode == WowTone ? 3150 : 1000);
+    } else if (mode == Ref && segSecs > 1.2) {
+        const int n = (int) (sr * std::min(1.5, segSecs - 0.4));
+        readLast(w, n, tmpL, tmpR);
+        if (clipCheck(n)) {
+            toneNow = ig::analyzeTone(tmpL.data(), tmpR.data(), n, sr, d.freq, d.channel, 10, 1000, false);
+            gotTone = toneNow.valid;
+        }
+        wowFrom(1000);
+    } else if (mode == Track && segSecs > 1.5) {
+        // 1,5 sn: hem ayrı seviyeli parçalar hem de sürekli yükselen genlik taraması için
+        const int n = (int) (sr * std::min(1.5, segSecs - 0.4));
+        readLast(w, n, tmpL, tmpR);
+        if (clipCheck(n)) {
+            const auto r = ig::analyzeTone(tmpL.data(), tmpR.data(), n, sr, d.freq, ig::Both, 20, 315, false);
+            if (r.valid) { tr = { segId, 0.5 * (r.lvL + r.lvR), r.thdL, r.thdR, r.speedPct }; gotTrack = true; }
+        }
     } else if (mode == Sweep) {
         const juce::int64 from = std::max(sweepFed, w - maxBack);
         const int n = (int) (w - from);
@@ -157,7 +199,23 @@ void IgneProcessor::tick()
     const juce::ScopedLock sl(stateLock);
     st.mode = mode; st.channel = mode == Sweep ? sweepCh : d.channel; st.freq = d.freq; st.levelDb = d.levelDb;
     st.now = now; st.segSecs = segSecs;
+    if (clipped) st.clipAt = now;
+    // ölçüt başına çalınış ortalaması (H = sol, X = sağ)
+    auto feed = [&](Play& cur, Play& first, double h, double x) {
+        if (cur.n == 0 || now - cur.last > 2.5) { const int idx = cur.idx + 1; cur = Play {}; cur.idx = idx; }
+        cur.add(h, x, now);
+        if (cur.idx == 1) first = cur;
+    };
+    if (gotVert) {
+        st.vert = vertNow; st.haveVert = true; st.timeVert = now; st.liveKind = LiveVert;
+        feed(st.playVert, st.firstVert, vertNow.h2L, vertNow.h2R);
+    }
+    if (gotImd) {
+        st.imd = imdNow; st.haveImd = true; st.timeImd = now; st.liveKind = LiveImd;
+        feed(st.playImd, st.firstImd, imdNow.imdL, imdNow.imdR);
+    }
     if (gotTone) {
+        st.liveKind = LiveRef;
         if (d.channel == ig::Left) { st.refL = toneNow; st.haveL = true; st.timeL = now; }
         else { st.refR = toneNow; st.haveR = true; st.timeR = now; }
         const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -180,14 +238,17 @@ void IgneProcessor::tick()
     }
     if (gotWow) { st.wow = wowNow; st.haveWow = true; }
     if (gotTrack) {
+        // aynı parçada seviye ±1,5 dB içindeyse o satırı güncelle; genlik taramasında seviye
+        // yükseldikçe yeni satır açılır. Başka parçadan aynı seviyede eski satır varsa silinir.
         bool found = false;
-        for (auto& e : st.tracks) if (e.seg == tr.seg) { e = tr; found = true; }
+        for (auto& e : st.tracks)
+            if (e.seg == tr.seg && std::abs(e.base - tr.level) < 1.5) { const double b = e.base; e = tr; e.base = b; found = true; }
         if (!found) {
-            // aynı seviyede eski bir ölçüm varsa onu değiştir (parça yeniden çalındı)
+            tr.base = tr.level;
             for (auto it = st.tracks.begin(); it != st.tracks.end();)
-                it = std::abs(it->level - tr.level) < 0.6 ? st.tracks.erase(it) : it + 1;
+                it = it->seg != tr.seg && std::abs(it->level - tr.level) < 0.6 ? st.tracks.erase(it) : it + 1;
             st.tracks.push_back(tr);
-            while (st.tracks.size() > 10) st.tracks.erase(st.tracks.begin());
+            while (st.tracks.size() > 12) st.tracks.erase(st.tracks.begin());
         }
     }
     if (mode == Sweep) {
@@ -206,8 +267,10 @@ bool IgneProcessor::addSeriesPoint(int kind, double x, juce::String& why)
 {
     const juce::ScopedLock sl(stateLock);
     const bool okL = st.firstL.n >= kMinAvg, okR = st.firstR.n >= kMinAvg;
-    if (!okL && !okR) {
-        why = st.firstL.n + st.firstR.n > 0 ? "short" : "none";
+    const bool okV = kind == Vta && st.firstVert.n >= kMinAvg, okI = kind == Vta && st.firstImd.n >= kMinAvg;
+    if (!okL && !okR && !okV && !okI) {
+        const int any = st.firstL.n + st.firstR.n + (kind == Vta ? st.firstVert.n + st.firstImd.n : 0);
+        why = any > 0 ? "short" : "none";
         return false;
     }
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -215,23 +278,40 @@ bool IgneProcessor::addSeriesPoint(int kind, double x, juce::String& why)
     SeriesPt p { x, okL ? a.meanH() : nan, okR ? b.meanH() : nan, okL ? a.meanX() : nan, okR ? b.meanX() : nan,
                  okL ? a.sdH() : 0, okR ? b.sdH() : 0, okL ? a.sdX() : 0, okR ? b.sdX() : 0,
                  okL ? a.secs() : 0, okR ? b.secs() : 0 };
+    if (okV) { p.vH2L = st.firstVert.meanH(); p.vH2R = st.firstVert.meanX(); p.sdVL = st.firstVert.sdH(); p.sdVR = st.firstVert.sdX(); }
+    if (okI) { p.imdL = st.firstImd.meanH(); p.imdR = st.firstImd.meanX(); p.sdIL = st.firstImd.sdH(); p.sdIR = st.firstImd.sdX(); }
     auto& s = st.series[kind & 1];
     s.erase(std::remove_if(s.begin(), s.end(), [&](const SeriesPt& q) { return std::abs(q.x - x) < 1e-9; }), s.end());
     s.push_back(p);
     std::sort(s.begin(), s.end(), [](const SeriesPt& u, const SeriesPt& v) { return u.x < v.x; });
-    why = okL && okR ? "both" : okL ? "left" : "right";
-    // bir sonraki ayar için ortalamaları sıfırla
+    juce::StringArray parts;
+    if (okI) parts.add("imd");
+    if (okV) parts.add("vert");
+    if (okL) parts.add("left");
+    if (okR) parts.add("right");
+    why = parts.joinIntoString(",");
     st.haveL = st.haveR = false;
-    st.playL = st.playR = st.firstL = st.firstR = Play {};
-    st.countL = st.countR = 0;
+    resetAveragesLocked();
     return true;
+}
+
+void IgneProcessor::resetAveragesLocked()
+{
+    st.playL = st.playR = st.firstL = st.firstR = Play {};
+    st.playVert = st.playImd = st.firstVert = st.firstImd = Play {};
+    st.countL = st.countR = 0;
 }
 
 void IgneProcessor::resetAverages()
 {
     const juce::ScopedLock sl(stateLock);
-    st.playL = st.playR = st.firstL = st.firstR = Play {};
-    st.countL = st.countR = 0;
+    resetAveragesLocked();
+}
+
+void IgneProcessor::setPlate(int p)
+{
+    const juce::ScopedLock sl(stateLock);
+    st.plate = p == Uatlp ? Uatlp : Ortofon;
 }
 
 void IgneProcessor::removeLastSeriesPoint(int kind)
@@ -254,6 +334,7 @@ void IgneProcessor::getStateInformation(juce::MemoryBlock& dest)
 {
     juce::XmlElement root("Igne");
     const juce::ScopedLock sl(stateLock);
+    root.setAttribute("plate", st.plate);
     for (int k = 0; k < 2; ++k)
         for (auto& p : st.series[k]) {
             auto* e = root.createNewChildElement("Pt");
@@ -263,6 +344,8 @@ void IgneProcessor::getStateInformation(juce::MemoryBlock& dest)
             e->setAttribute("sL", p.sdH2L); e->setAttribute("sR", p.sdH2R);
             e->setAttribute("sxL", p.sdXtLR); e->setAttribute("sxR", p.sdXtRL);
             e->setAttribute("tL", p.secsL); e->setAttribute("tR", p.secsR);
+            e->setAttribute("vL", p.vH2L); e->setAttribute("vR", p.vH2R); e->setAttribute("svL", p.sdVL); e->setAttribute("svR", p.sdVR);
+            e->setAttribute("iL", p.imdL); e->setAttribute("iR", p.imdR); e->setAttribute("siL", p.sdIL); e->setAttribute("siR", p.sdIR);
         }
     for (auto& t : st.tracks) {
         auto* e = root.createNewChildElement("Tr");
@@ -277,6 +360,7 @@ void IgneProcessor::setStateInformation(const void* data, int size)
     if (!xml || !xml->hasTagName("Igne")) return;
     const juce::ScopedLock sl(stateLock);
     st.series[0].clear(); st.series[1].clear(); st.tracks.clear();
+    st.plate = xml->getIntAttribute("plate", Ortofon) == Uatlp ? Uatlp : Ortofon;
     auto num = [](const juce::XmlElement* e, const char* a) {
         const auto s = e->getStringAttribute(a);
         return s.isEmpty() || s.containsIgnoreCase("nan") ? std::numeric_limits<double>::quiet_NaN() : s.getDoubleValue();
@@ -285,11 +369,14 @@ void IgneProcessor::setStateInformation(const void* data, int size)
     for (auto* e : xml->getChildIterator()) {
         if (e->hasTagName("Pt")) {
             auto z = [&](const char* a) { const double v = num(e, a); return std::isfinite(v) ? v : 0.0; };
-            st.series[e->getIntAttribute("k") & 1].push_back({ num(e, "x"), num(e, "h2L"), num(e, "h2R"), num(e, "xtLR"), num(e, "xtRL"),
-                                                               z("sL"), z("sR"), z("sxL"), z("sxR"), z("tL"), z("tR") });
+            SeriesPt p { num(e, "x"), num(e, "h2L"), num(e, "h2R"), num(e, "xtLR"), num(e, "xtRL"),
+                         z("sL"), z("sR"), z("sxL"), z("sxR"), z("tL"), z("tR") };
+            p.vH2L = num(e, "vL"); p.vH2R = num(e, "vR"); p.sdVL = z("svL"); p.sdVR = z("svR");
+            p.imdL = num(e, "iL"); p.imdR = num(e, "iR"); p.sdIL = z("siL"); p.sdIR = z("siR");
+            st.series[e->getIntAttribute("k") & 1].push_back(p);
         }
         else if (e->hasTagName("Tr"))
-            st.tracks.push_back({ seg--, num(e, "lv"), num(e, "L"), num(e, "R"), 0 });
+            st.tracks.push_back({ seg--, num(e, "lv"), num(e, "L"), num(e, "R"), 0, num(e, "lv") });
     }
 }
 

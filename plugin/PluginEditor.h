@@ -21,6 +21,9 @@ private:
 
     void paintTop(juce::Graphics&);
     void paintLive(juce::Graphics&, juce::Rectangle<int>);
+    void paintLiveAlt(juce::Graphics&, juce::Rectangle<int>, juce::Rectangle<int>&);
+    void paintSpeed(juce::Graphics&, juce::Rectangle<int>);
+    void setMetric(int m);
     void paintHistory(juce::Graphics&, juce::Rectangle<int>);
     void paintSeries(juce::Graphics&, juce::Rectangle<int>);
     void paintTracks(juce::Graphics&, juce::Rectangle<int>);
@@ -28,11 +31,11 @@ private:
 
     IgneProcessor& proc;
     IgneProcessor::Snapshot s;
-    int histKind = 0, seriesKind = 0;
+    int histKind = 0, seriesKind = 0, metric = 0;   // metric: 0 H2 tek kanal, 1 H2 dikey, 2 IMD
     juce::String message;
     double messageUntil = 0;
 
-    juce::TextButton bHistVta, bHistAz, bSerVta, bSerAz, bSave, bUndo, bClearSeries, bClearTracks, bClearSweeps, bResetAvg;
+    juce::TextButton bHistVta, bHistAz, bSerVta, bSerAz, bSave, bUndo, bClearSeries, bClearTracks, bClearSweeps, bResetAvg, bPlate, bMetric;
     juce::TextEditor value;
     juce::Rectangle<int> rTop, rLive, rHist, rSeries, rTracks, rFreq;
 

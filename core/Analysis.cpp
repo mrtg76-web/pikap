@@ -62,13 +62,14 @@ Harm harmonics(const float* L, const float* R, int n, double fs, double f0, int 
 
     auto logMag = [&](int a, double f) {
         const double om = 2 * kPi * f / fs, c1 = std::cos(om), s1 = std::sin(om);
-        double pr = 1, pi = 0, xr = 0, xi = 0;
+        // iki kanalın gücü ayrı toplanır: ters fazlı (dikey) sinyalde L+R sıfırlanırdı
+        double pr = 1, pi = 0, xr = 0, xi = 0, yr = 0, yi = 0;
         for (int i = 0; i < Nb; ++i) {
-            const double v = ((double) L[a + i] + R[a + i]) * w[(size_t) i];
-            xr += v * pr; xi -= v * pi;
+            const double ww = w[(size_t) i], l = L[a + i] * ww, r = R[a + i] * ww;
+            xr += l * pr; xi -= l * pi; yr += r * pr; yi -= r * pi;
             const double t = pr * c1 - pi * s1; pi = pr * s1 + pi * c1; pr = t;
         }
-        return std::log(xr * xr + xi * xi + 1e-30);
+        return std::log(xr * xr + xi * xi + yr * yr + yi * yi + 1e-30);
     };
 
     for (int b = 0; b < nB; ++b) {
@@ -242,6 +243,24 @@ Detection detect(const float* L, const float* R, int n, double fs)
     for (int k = std::max(1, bk - 3); k <= std::min(N / 2 - 1, bk + 3); ++k) { sx += PX[(size_t) k]; so += PO[(size_t) k]; }
     d.chDiffDb = 10 * std::log10((sx + 1e-30) / (so + 1e-30));
     d.channel = d.chDiffDb > 12 ? Left : d.chDiffDb < -12 ? Right : Both;
+    {
+        double lr = 0, ll = 0, rr = 0;
+        for (int i = 0; i < n; ++i) { lr += (double) L[i] * R[i]; ll += (double) L[i] * L[i]; rr += (double) R[i] * R[i]; }
+        d.corr = lr / std::sqrt(ll * rr + 1e-30);
+    }
+    if (d.freq > 40 && d.freq < 100) {
+        const int a = (int) (2500.0 * N / fs), b = std::min((int) (8000.0 * N / fs), N / 2 - 2);
+        int k2 = -1; double p2 = 0;
+        for (int k = a; k < b; ++k) if (PX[(size_t) k] + PO[(size_t) k] > p2) { p2 = PX[(size_t) k] + PO[(size_t) k]; k2 = k; }
+        if (k2 > 0) {
+            const double b1 = P(k2 - 1), b2 = P(k2), b3 = P(k2 + 1), dn = b1 - 2 * b2 + b3;
+            d.f2 = (k2 + (dn < 0 ? 0.5 * (b1 - b3) / dn : 0)) * fs / N;
+            double s1 = 0, s2 = 0;
+            for (int k = bk - 3; k <= bk + 3; ++k) s1 += PX[(size_t) k] + PO[(size_t) k];
+            for (int k = k2 - 3; k <= k2 + 3; ++k) s2 += PX[(size_t) k] + PO[(size_t) k];
+            d.f2RelDb = 10 * std::log10((s2 + 1e-30) / (s1 + 1e-30));
+        }
+    }
     d.signal = true;
     return d;
 }
@@ -268,6 +287,61 @@ ToneResult analyzeTone(const float* L, const float* R, int n, double fs, double 
         r.xtPhase = channel == Left ? hm.phase : -hm.phase;
     }
     if (nominal > 0) r.speedPct = (dm.f0 - nominal) / nominal * 100;
+    r.valid = true;
+    return r;
+}
+
+// ---------------------------------------------------------------- IMD
+ImdResult analyzeImd(const float* L, const float* R, int n, double fs, double f1g, double f2g)
+{
+    ImdResult r;
+    if (n < (int) (fs * 0.5) || f1g <= 0 || f2g <= 0) return r;
+    const int N = std::min(pow2Floor(n), 1 << 18), off = n - N;
+    const auto& w = window('b', N);
+    std::vector<double> re((size_t) N), im((size_t) N), PL, PR, PS, PD;
+    for (int i = 0; i < N; ++i) { re[(size_t) i] = L[off + i] * w[(size_t) i]; im[(size_t) i] = R[off + i] * w[(size_t) i]; }
+    fft(re, im);
+    splitPower(re, im, N, PL, PR);
+    for (int i = 0; i < N; ++i) {
+        const double l = L[off + i], rr = R[off + i];
+        re[(size_t) i] = 0.5 * (l + rr) * w[(size_t) i]; im[(size_t) i] = 0.5 * (l - rr) * w[(size_t) i];
+    }
+    fft(re, im);
+    splitPower(re, im, N, PS, PD);
+    const double bin = fs / N;
+    std::vector<double> PT((size_t) N / 2);
+    for (size_t k = 0; k < PT.size(); ++k) PT[k] = PL[k] + PR[k];
+    // tepeyi tahminin çevresinde ara, parabol ile incelt
+    auto peak = [&](double fg, double span) {
+        const int a = std::max(2, (int) ((fg - span) / bin)), b = std::min((int) PT.size() - 2, (int) ((fg + span) / bin));
+        int bk = a; for (int k = a; k <= b; ++k) if (PT[(size_t) k] > PT[(size_t) bk]) bk = k;
+        const double a1 = std::log(PT[(size_t) bk - 1] + 1e-30), a2 = std::log(PT[(size_t) bk] + 1e-30), a3 = std::log(PT[(size_t) bk + 1] + 1e-30), den = a1 - 2 * a2 + a3;
+        return (bk + (den < 0 ? 0.5 * (a1 - a3) / den : 0)) * bin;
+    };
+    r.f1 = peak(f1g, 8);
+    r.f2 = peak(f2g, 60);
+    if (r.f2 < 6 * r.f1) return r;
+    // wow yüzünden yayılan tepeleri kapsayacak bant (± ~12 Hz)
+    const double half = std::max(12.0, 6 * bin);
+    auto band = [&](const std::vector<double>& P, double f) {
+        const int a = std::max(1, (int) std::floor((f - half) / bin)), b = std::min((int) P.size() - 1, (int) std::ceil((f + half) / bin));
+        double s = 0; for (int k = a; k <= b; ++k) s += P[(size_t) k];
+        return s;
+    };
+    auto imd = [&](const std::vector<double>& P) {
+        const double c = band(P, r.f2);
+        double sb = 0;
+        for (int k = 1; k <= 3; ++k) sb += band(P, r.f2 - k * r.f1) + band(P, r.f2 + k * r.f1);
+        return c > 0 ? std::sqrt(sb / c) * 100 : 0.0;
+    };
+    double sw = 0; for (double v : w) sw += v;
+    const double k = 4 / (sw * sw);
+    const double cL = band(PL, r.f2), cR = band(PR, r.f2);
+    if (cL <= 0 || cR <= 0) return r;
+    r.lvL = toDb(std::sqrt(cL * k)); r.lvR = toDb(std::sqrt(cR * k));
+    r.ratioDb = 10 * std::log10((band(PT, r.f1) + 1e-30) / (band(PT, r.f2) + 1e-30));
+    r.imdL = imd(PL); r.imdR = imd(PR); r.imdLat = imd(PS); r.imdVert = imd(PD);
+    r.vertical = band(PD, r.f2) > band(PS, r.f2);
     r.valid = true;
     return r;
 }
