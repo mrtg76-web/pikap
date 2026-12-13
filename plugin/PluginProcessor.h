@@ -3,7 +3,10 @@
 
 #include "Analysis.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <limits>
 #include <deque>
 #include <vector>
 
@@ -15,7 +18,32 @@ public:
 
     struct HistPt { double t; float xtL, xtR, h2L, h2R; };
     struct TrackEntry { int seg; double level, thdL, thdR, speed; };
-    struct SeriesPt { double x, h2L, h2R, xtLR, xtRL; };
+    struct SeriesPt {
+        double x, h2L, h2R, xtLR, xtRL;
+        double sdH2L = 0, sdH2R = 0, sdXtLR = 0, sdXtRL = 0;   // ortalamanın dağılımı
+        double secsL = 0, secsR = 0;                            // ortalamaya giren süre
+    };
+
+    // Bir 1 kHz parçasının bir kez çalınması boyunca biriken ortalama
+    struct Play {
+        int n = 0, idx = 0;            // idx: son kayıttan beri bu kanalın kaçıncı çalınışı
+        double t0 = 0, last = -1e9;
+        double sH = 0, sH2 = 0, mnH = 1e9, mxH = -1e9;
+        double sX = 0, sX2 = 0, mnX = 1e9, mxX = -1e9;
+        void add(double h, double x, double t)
+        {
+            if (n == 0) t0 = t;
+            ++n; last = t;
+            sH += h; sH2 += h * h; mnH = std::min(mnH, h); mxH = std::max(mxH, h);
+            sX += x; sX2 += x * x; mnX = std::min(mnX, x); mxX = std::max(mxX, x);
+        }
+        double meanH() const { return n ? sH / n : std::numeric_limits<double>::quiet_NaN(); }
+        double meanX() const { return n ? sX / n : std::numeric_limits<double>::quiet_NaN(); }
+        double sdH() const { return n > 1 ? std::sqrt(std::max(0.0, sH2 / n - meanH() * meanH())) : 0; }
+        double sdX() const { return n > 1 ? std::sqrt(std::max(0.0, sX2 / n - meanX() * meanX())) : 0; }
+        double secs() const { return n ? last - t0 + 0.2 : 0; }
+    };
+    static constexpr int kMinAvg = 15;   // ≈3 sn: seri noktası için en az ölçüm
 
     // Arayüzün her karede kopyaladığı durum
     struct Snapshot {
@@ -31,6 +59,9 @@ public:
         std::vector<ig::SweepAccumulator::Point> sweepL, sweepR;
         double sweepNow = 0;
         std::vector<SeriesPt> series[2];
+        Play playL, playR;             // şu anki (ya da son) çalınış
+        Play firstL, firstR;           // son kayıttan beri ilk çalınış (seri bunu kullanır)
+        int countL = 0, countR = 0;
         double sampleRate = 0;
     };
 
@@ -62,6 +93,7 @@ public:
     // Arayüz komutları
     bool addSeriesPoint(int kind, double x, juce::String& why);
     void removeLastSeriesPoint(int kind);
+    void resetAverages();
     void clearSeries(int kind);
     void clearTracks();
     void clearSweeps();

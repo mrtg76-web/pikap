@@ -22,7 +22,8 @@ struct Gen {
             const double fi = f * 1.003 * (1 + 0.001 * std::sin(2 * kPi * 0.555 * t));
             ph += 2 * kPi * fi / fs;
             const double fu = std::sin(ph);
-            double vl = fu + h2 * std::sin(2 * ph), vr = fu + h2 * std::sin(2 * ph);
+            const double hm = h2 * (1 + 0.18 * std::sin(2 * kPi * 0.555 * t));   // tur başına dalgalanma
+            double vl = fu + hm * std::sin(2 * ph), vr = fu + hm * std::sin(2 * ph);
             for (int k = 3; k <= 12; ++k) { vl += hiL / 3.2 * std::sin(k * ph); vr += hiR / 3.2 * std::sin(k * ph); }
             const double g = std::pow(10.0, xt / 20) * xs;
             if (ch == 0) { l = amp * vl; r = amp * fu * g; }
@@ -95,12 +96,13 @@ int main(int argc, char** argv)
     // VTA serisi: üç kule yüksekliğinde sol ve sağ 1 kHz tonları
     const double settings[] = { 2.0, 5.0, 8.0 }, h2s[] = { 0.012, 0.006, 0.009 };
     for (int i = 0; i < 3; ++i) {
-        g.tone(5, 1000, 0, 0.25, h2s[i], -24, 1);
+        g.tone(8, 1000, 0, 0.25, h2s[i], -24, 1);
         g.silence(1);
-        g.tone(5, 1000, 1, 0.24, h2s[i] * 1.1, -27, -1);
+        g.tone(8, 1000, 1, 0.24, h2s[i] * 1.1, -27, -1);
         g.silence(1);
         juce::String why;
-        proc.addSeriesPoint(IgneProcessor::Vta, settings[i], why);
+        const bool ok = proc.addSeriesPoint(IgneProcessor::Vta, settings[i], why);
+        std::printf("seri %g: %s %s\n", settings[i], ok ? "ok" : "HATA", why.toRawUTF8());
     }
     // izleme parçaları
     for (int um = 50; um <= 100; um += 10) {
@@ -114,7 +116,8 @@ int main(int argc, char** argv)
     g.silence(1);
     // canlı durum: sol ton çalıyor
     g.tone(4, 1000, 0, 0.25, 0.007, -25, 1);
-    g.tone(6, 1000, 1, 0.24, 0.007, -26, -1);
+    g.silence(1);
+    g.tone(12, 1000, 1, 0.24, 0.007, -26, -1);
     shot(proc, outDir, "1-dolu");
     return 0;
 }

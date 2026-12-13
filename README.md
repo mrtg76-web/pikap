@@ -31,7 +31,11 @@ Paket hem Apple Silicon hem Intel/Rosetta için derlenir.
 Sağ üstte, o an çalan sinyalin ne olarak tanındığı yazar: *1 kHz referans tonu · sol kanal*, *315 Hz izleme testi*, *Frekans taraması · sağ kanal · 4,3 kHz* ya da *Sinyal yok*.
 
 ### Canlı · 1 kHz tonları (5–8. parçalar)
-Her kanal tonu için son 1,5 saniyenin değerleri:
+Her kanal tonu için, parça çaldığı sürece biriken **ortalama** gösterilir. 2. harmoniğin altında ölçülen en düşük ve en yüksek değer (*aralık*), sızıntının altında da standart sapması (*±*) yazar. Değerler plak her döndüğünde biraz dalgalanır; ortalama bu dalgalanmayı giderir.
+
+Bir kanalın tonu yeniden başladığında (2,5 saniyeden uzun sessizlik ya da araya diğer kanalın tonu girerse) yeni bir ortalama başlar. Üstteki satır hangi parçanın ölçüldüğünü gösterir: son kayıttan beri sol kanalın ilk tonu *5. parça*, ikincisi *7. parça* sayılır (sağda 6 ve 8). Eklenti 5 ile 7'yi sinyalden ayırt edemez; bu, parçaları sırayla çaldığın varsayımına dayanır. **Ortalamayı sıfırla** düğmesi baştan başlatır.
+
+Ölçülen büyüklükler:
 - **Karşı kanala sızıntı** (dB) ve **fazı**: azimut göstergesi. Hedef, iki yöndeki sızıntının birbirine eşit ve olabildiğince düşük olması. Fazlar zıtsa (biri 0°, öteki 180° civarı) sızıntının ana nedeni kafanın yana yatıklığıdır ve azimutla düzelir. Fazlar aynı yöndeyse sızıntının büyük kısmı kafanın kendisinden gelir.
 - **2. harmonik** (%): VTA göstergesi. Tek kanallı kesimde dikey bileşen vardır ve dikey açı hatası esas olarak 2. harmonik üretir.
 - **Hız** ve **wow & flutter**: ton en az 4 saniye çaldığında hesaplanır. Wow & flutter ağırlıksız (unweighted) RMS'tir; üreticilerin verdiği ağırlıklı değerler genelde daha düşüktür. "En büyük bileşen" 0,56 Hz civarındaysa sapma devir başına bir kez tekrarlanıyordur; bu çoğunlukla plağın deliğinin tam merkezde olmamasından gelir.
@@ -42,9 +46,9 @@ Son iki dakikanın grafiği. **VTA · H2** ya da **Azimut · sızıntı** seçil
 ### Seri
 Ayarı adım adım ölçmek için:
 1. **VTA** ya da **Azimut** seç.
-2. Kuleyi bir değere getir, 5–8. parçaları (ya da en az bir sol ve bir sağ tonu) çal.
-3. Kutuya ayar değerini yaz (örneğin kule için 4,2) ve **Noktayı kaydet**'e bas. Kayıttan sonra eski ölçümler silinir; bir sonraki ayar için tonları yeniden çalman gerekir.
-4. 3–5 farklı ayarda tekrarla. Araç noktalara bir parabol uydurur ve en iyi değeri gösterir: VTA için en düşük ortalama 2. harmonik, azimut için en düşük ortalama sızıntı.
+2. Kuleyi bir değere getir, 5. ve 6. parçaları baştan sona çal.
+3. Kutuya ayar değerini yaz (örneğin kule için 4,2) ve **Noktayı kaydet**'e bas. Kaydedilen değer, son kayıttan beri **her kanalın ilk tonunun ortalamasıdır** (yani 5. ve 6. parça). Ortalamaya en az yaklaşık 3 saniyelik ölçüm girmesi gerekir. Kayıttan sonra ortalamalar sıfırlanır; bir sonraki ayar için tonları yeniden çal.
+4. 3–5 farklı ayarda tekrarla, her seferinde aynı parçalarla. Grafikteki dikey çizgiler her noktanın ± dağılımını gösterir; iki nokta arasındaki fark bu çizgilerden küçükse aradaki fark ölçüm gürültüsü içinde kalıyor demektir, adımı büyüt. Araç noktalara bir parabol uydurur ve en iyi değeri gösterir: VTA için en düşük ortalama 2. harmonik, azimut için en düşük ortalama sızıntı.
 
 Ortofon Test Record'da intermodülasyon (IMD) parçası yok; VTA serisi bu yüzden 2. harmoniğe dayanır. Seride belirgin bir minimum çıkmazsa, plak VTA'ya yeterince duyarlı değildir; son kararı kulakla ver.
 

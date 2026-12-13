@@ -31,6 +31,12 @@ juce::String angle(double v)
     if (r <= -180) r += 360;
     return juce::String(r) + TR("°");
 }
+// Son kayıttan beri kaçıncı çalınış olduğuna göre parça numarası (5–8 sırayla çalındığı varsayılır)
+juce::String trackName(int ch, int idx)
+{
+    if (idx == 1 || idx == 2) return juce::String((ch == 0 ? 5 : 6) + 2 * (idx - 1)) + TR(". parça");
+    return juce::String(idx) + TR(". çalınış");
+}
 juce::String khz(double f) { return f >= 1000 ? num(f / 1000, f < 10000 ? 1 : 0) + "k" : juce::String((int) f); }
 
 void panel(juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
@@ -51,7 +57,7 @@ juce::Colour quality(double v, double good, double ok, bool lowerIsBetter = true
     return v <= good ? cOk : v <= ok ? cWarn : cBad;
 }
 
-struct Series { std::vector<std::pair<double, double>> pts; juce::Colour col; bool dots = false; bool dashed = false; };
+struct Series { std::vector<std::pair<double, double>> pts; juce::Colour col; bool dots = false; bool dashed = false; std::vector<double> err = {}; };
 
 // Basit çizgi grafiği: ızgara, eksen etiketleri ve seriler
 void plot(juce::Graphics& g, juce::Rectangle<int> area, bool xlog, double x0, double x1, double y0, double y1,
@@ -105,8 +111,17 @@ void plot(juce::Graphics& g, juce::Rectangle<int> area, bool xlog, double x0, do
             g.fillPath(d);
         } else g.strokePath(p, juce::PathStrokeType(2.f, juce::PathStrokeType::curved));
         if (s.dots)
-            for (auto [x, y] : s.pts)
-                if (std::isfinite(y)) g.fillEllipse(X(x) - 4, Y(y) - 4, 8, 8);
+            for (size_t i = 0; i < s.pts.size(); ++i) {
+                const auto [x, y] = s.pts[i];
+                if (!std::isfinite(y)) continue;
+                if (i < s.err.size() && s.err[i] > 0) {   // ortalamanın ± dağılımı
+                    const float px = X(x), ya = Y(y - s.err[i]), yb = Y(y + s.err[i]);
+                    g.drawLine(px, ya, px, yb, 1.5f);
+                    g.drawLine(px - 4, ya, px + 4, ya, 1.f);
+                    g.drawLine(px - 4, yb, px + 4, yb, 1.f);
+                }
+                g.fillEllipse(X(x) - 4, Y(y) - 4, 8, 8);
+            }
     }
     g.restoreState();
 }
@@ -133,6 +148,7 @@ IgneEditor::IgneEditor(IgneProcessor& p) : AudioProcessorEditor(&p), proc(p)
     styleButton(bClearSeries, TR("Seriyi temizle"));
     styleButton(bClearTracks, TR("Temizle"));
     styleButton(bClearSweeps, TR("Temizle"));
+    styleButton(bResetAvg, TR("Ortalamayı sıfırla"));
     bSave.setColour(juce::TextButton::buttonColourId, cL);
 
     bHistVta.onClick = [this] { setHistKind(0); };
@@ -144,6 +160,7 @@ IgneEditor::IgneEditor(IgneProcessor& p) : AudioProcessorEditor(&p), proc(p)
     bClearSeries.onClick = [this] { proc.clearSeries(seriesKind); };
     bClearTracks.onClick = [this] { proc.clearTracks(); };
     bClearSweeps.onClick = [this] { proc.clearSweeps(); };
+    bResetAvg.onClick = [this] { proc.resetAverages(); };
 
     value.setInputRestrictions(8, "0123456789.,-");
     value.setJustification(juce::Justification::centredLeft);
@@ -155,7 +172,7 @@ IgneEditor::IgneEditor(IgneProcessor& p) : AudioProcessorEditor(&p), proc(p)
     value.setTextToShowWhenEmpty(TR("örn. 4,2"), cMut);
     value.onReturnKey = [this] { saveSeriesPoint(); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &bHistVta, &bHistAz, &bSerVta, &bSerAz, &bSave, &bUndo, &bClearSeries, &bClearTracks, &bClearSweeps, &value })
+    for (auto* c : std::initializer_list<juce::Component*> { &bHistVta, &bHistAz, &bSerVta, &bSerAz, &bSave, &bUndo, &bClearSeries, &bClearTracks, &bClearSweeps, &bResetAvg, &value })
         addAndMakeVisible(c);
     setHistKind(0);
     setSeriesKind(0);
@@ -176,9 +193,11 @@ void IgneEditor::saveSeriesPoint()
     if (t.isEmpty() || !t.containsAnyOf("0123456789")) { message = TR("Önce ayar değerini yaz."); repaint(); return; }
     juce::String why;
     if (proc.addSeriesPoint(seriesKind, t.getDoubleValue(), why)) {
-        message = TR("Kaydedildi. Ayarı değiştir, 5–8. parçaları yeniden çal.");
+        message = why == "both" ? TR("5. ve 6. parçaların ortalaması kaydedildi. Ayarı değiştir, aynı parçaları yeniden çal.")
+                : why == "left" ? TR("Yalnızca sol kanal (5. parça) kaydedildi; sağ ton yeterince çalmadı.")
+                                : TR("Yalnızca sağ kanal (6. parça) kaydedildi; sol ton yeterince çalmadı.");
         value.clear();
-    } else message = TR("Önce 1 kHz parçalarını (5–8) çal.");
+    } else message = why == "short" ? TR("Ölçüm çok kısa: tonu en az 5 sn çal.") : TR("Önce 1 kHz parçalarını (5 ve 6) çal.");
     repaint();
 }
 
@@ -216,6 +235,7 @@ void IgneEditor::resized()
     auto bottom = rSeries.reduced(14, 10).removeFromBottom(26);
     bUndo.setBounds(bottom.removeFromLeft(bottom.getWidth() / 2 - 3)); bottom.removeFromLeft(6); bClearSeries.setBounds(bottom);
 
+    bResetAvg.setBounds(rLive.reduced(14, 10).removeFromTop(24).removeFromRight(124));
     bClearTracks.setBounds(rTracks.reduced(14, 10).removeFromTop(24).removeFromRight(80));
     bClearSweeps.setBounds(rFreq.reduced(14, 10).removeFromTop(24).removeFromRight(80));
 }
@@ -275,7 +295,7 @@ void IgneEditor::paintTop(juce::Graphics& g)
 
 void IgneEditor::paintLive(juce::Graphics& g, juce::Rectangle<int> area)
 {
-    panel(g, area, TR("Canlı · 1 kHz tonları (5–8)"));
+    panel(g, area, TR("Canlı · 1 kHz (5–8)"));
     auto r = area.reduced(14, 10);
     r.removeFromTop(30);
     auto cols = r.removeFromTop(186);
@@ -284,15 +304,21 @@ void IgneEditor::paintLive(juce::Graphics& g, juce::Rectangle<int> area)
         auto col = cols.removeFromLeft(cw).reduced(c == 0 ? 0 : 6, 0);
         const bool have = c == 0 ? s.haveL : s.haveR;
         const auto& t = c == 0 ? s.refL : s.refR;
+        const auto& pl = c == 0 ? s.playL : s.playR;
         const double age = s.now - (c == 0 ? s.timeL : s.timeR);
         const bool live = have && age < 1.5;
+        const bool avg = pl.n > 0;
         g.setColour(c == 0 ? cL : cR);
         g.fillRect(col.getX(), col.getY() + 6, 10, 3);
         g.setColour(cMut); g.setFont(F(12.f));
         g.drawText(c == 0 ? TR("Sol kanal tonu") : TR("Sağ kanal tonu"), col.removeFromTop(16).withTrimmedLeft(16), juce::Justification::centredLeft);
         if (!have) { g.drawText(TR("ölçüm yok"), col.removeFromTop(28), juce::Justification::centredLeft); continue; }
-        if (!live) { g.setColour(cMut); g.drawText(TR("son ölçüm ") + juce::String((int) age) + " sn", col.removeFromTop(16), juce::Justification::centredLeft); }
-        else col.removeFromTop(16);
+        {
+            juce::String info = avg ? trackName(c, pl.idx) + TR(" · ") + juce::String((int) pl.secs()) + TR(" sn ort.") : juce::String();
+            if (!live) info = TR("son ölçüm ") + juce::String((int) age) + TR(" sn önce");
+            g.setColour(live && avg && pl.n < IgneProcessor::kMinAvg ? cWarn : cMut);
+            g.drawText(info, col.removeFromTop(16), juce::Justification::centredLeft);
+        }
         auto big = [&](const juce::String& label, const juce::String& v, juce::Colour colour, const juce::String& sub) {
             g.setColour(cMut); g.setFont(F(12.f));
             g.drawText(label, col.removeFromTop(16), juce::Justification::centredLeft);
@@ -301,8 +327,11 @@ void IgneEditor::paintLive(juce::Graphics& g, juce::Rectangle<int> area)
             g.setColour(cMut); g.setFont(F(12.f));
             g.drawText(sub, col.removeFromTop(16), juce::Justification::centredLeft);
         };
-        big(TR("Karşı kanala sızıntı"), num(t.xtDb, 1) + " dB", quality(t.xtDb, -25, -20), TR("faz ") + angle(t.xtPhase));
-        big(TR("2. harmonik"), num(c == 0 ? t.h2L : t.h2R, 2) + " %", quality(c == 0 ? t.h2L : t.h2R, 1, 2), TR("seviye ") + num(c == 0 ? t.lvL : t.lvR, 1) + " dBFS");
+        const double xt = avg ? pl.meanX() : t.xtDb, h2 = avg ? pl.meanH() : (c == 0 ? t.h2L : t.h2R);
+        big(TR("Karşı kanala sızıntı"), num(xt, 1) + " dB", quality(xt, -25, -20),
+            TR("faz ") + angle(t.xtPhase) + (avg && pl.n > 1 ? TR(" · ±") + num(pl.sdX(), 1) + " dB" : juce::String()));
+        big(avg ? TR("2. harmonik · ortalama") : TR("2. harmonik"), num(h2, 2) + " %", quality(h2, 1, 2),
+            avg && pl.n > 1 ? TR("aralık ") + num(pl.mnH, 2) + TR("–") + num(pl.mxH, 2) + " %" : TR("anlık"));
     }
     // faz yorumu
     g.setFont(F(12.f));
@@ -373,7 +402,10 @@ void IgneEditor::paintSeries(juce::Graphics& g, juce::Rectangle<int> area)
     const auto& pts = s.series[seriesKind];
     // nokta listesi + grafik
     std::vector<std::pair<double, double>> pa, pb, avg;
+    std::vector<double> ea, eb;
     for (auto& p : pts) {
+        ea.push_back(seriesKind == 0 ? p.sdH2L : p.sdXtLR);
+        eb.push_back(seriesKind == 0 ? p.sdH2R : p.sdXtRL);
         if (seriesKind == 0) {
             pa.push_back({ p.x, p.h2L }); pb.push_back({ p.x, p.h2R });
             const double m = std::isfinite(p.h2L) && std::isfinite(p.h2R) ? 0.5 * (p.h2L + p.h2R) : std::isfinite(p.h2L) ? p.h2L : p.h2R;
@@ -402,8 +434,8 @@ void IgneEditor::paintSeries(juce::Graphics& g, juce::Rectangle<int> area)
     if (pts.size() >= 2) {
         auto pr = r.removeFromTop(118);
         double lo = 1e9, hi = -1e9;
-        for (auto& q : pa) if (std::isfinite(q.second)) { lo = std::min(lo, q.second); hi = std::max(hi, q.second); }
-        for (auto& q : pb) if (std::isfinite(q.second)) { lo = std::min(lo, q.second); hi = std::max(hi, q.second); }
+        for (size_t i = 0; i < pa.size(); ++i) if (std::isfinite(pa[i].second)) { lo = std::min(lo, pa[i].second - ea[i]); hi = std::max(hi, pa[i].second + ea[i]); }
+        for (size_t i = 0; i < pb.size(); ++i) if (std::isfinite(pb[i].second)) { lo = std::min(lo, pb[i].second - eb[i]); hi = std::max(hi, pb[i].second + eb[i]); }
         const double xa = pts.front().x, xb = pts.back().x, pad = std::max(0.1, (xb - xa) * 0.15);
         double y0 = seriesKind == 0 ? 0 : std::floor((lo - 2) / 5) * 5, y1 = seriesKind == 0 ? std::max(0.6, std::ceil(hi * 1.25 / 0.3) * 0.3) : std::ceil((hi + 2) / 5) * 5;
         if (y1 - y0 < 1e-6) y1 = y0 + 1;
@@ -412,7 +444,7 @@ void IgneEditor::paintSeries(juce::Graphics& g, juce::Rectangle<int> area)
             const auto fp = ig::fitParabola(fitPts);
             if (fp.ok) for (int i = 0; i <= 40; ++i) { const double x = xa - pad + (xb - xa + 2 * pad) * i / 40; curve.push_back({ x, fp.a * x * x + fp.b * x + fp.c }); }
         }
-        plot(g, pr, false, xa - pad, xb + pad, y0, y1, { { curve, cInk.withAlpha(0.6f), false, true }, { pa, cL, true }, { pb, cR, true } },
+        plot(g, pr, false, xa - pad, xb + pad, y0, y1, { { curve, cInk.withAlpha(0.6f), false, true }, { pa, cL, true, false, ea }, { pb, cR, true, false, eb } },
              seriesKind == 0 ? "%" : "dB", 3, best, [](double v) { return num(v, 1); }, { xa, xb });
     }
     g.setColour(std::isfinite(best) ? cInk : cMut); g.setFont(F(14.f, std::isfinite(best)));
@@ -421,7 +453,7 @@ void IgneEditor::paintSeries(juce::Graphics& g, juce::Rectangle<int> area)
     if (messageUntil > juce::Time::getMillisecondCounterHiRes() / 1000.0)
         g.drawFittedText(message, r.removeFromTop(32), juce::Justification::topLeft, 2);
     else if (pts.empty())
-        g.drawFittedText(TR("Her ayarda 5–8. parçaları çal, ayar değerini yaz, kaydet."), r.removeFromTop(32), juce::Justification::topLeft, 2);
+        g.drawFittedText(TR("Her ayarda 5. ve 6. parçaları baştan sona çal, ayar değerini yaz, kaydet. Ortalama kaydedilir."), r.removeFromTop(32), juce::Justification::topLeft, 2);
     else {
         juce::String last;
         for (size_t i = pts.size() > 3 ? pts.size() - 3 : 0; i < pts.size(); ++i) {

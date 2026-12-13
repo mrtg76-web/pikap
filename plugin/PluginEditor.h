@@ -32,7 +32,7 @@ private:
     juce::String message;
     double messageUntil = 0;
 
-    juce::TextButton bHistVta, bHistAz, bSerVta, bSerAz, bSave, bUndo, bClearSeries, bClearTracks, bClearSweeps;
+    juce::TextButton bHistVta, bHistAz, bSerVta, bSerAz, bSave, bUndo, bClearSeries, bClearTracks, bClearSweeps, bResetAvg;
     juce::TextEditor value;
     juce::Rectangle<int> rTop, rLive, rHist, rSeries, rTracks, rFreq;
 
