@@ -17,6 +17,8 @@ jobs:
 
   macos:
     needs: tests
+    permissions:
+      contents: write
     # GitHub'ın macOS makineleri bazen dolu oluyor: iki tür dene, biri yeter
     strategy:
       fail-fast: false
@@ -61,6 +63,16 @@ jobs:
         with:
           name: Igne-mac-${{ matrix.runner }}
           path: dist
+      # main dalındaki son Mac derlemesini sabit bir linkte de yayımla:
+      # https://github.com/<repo>/releases/download/son-surum/Igne-mac.zip
+      - name: Publish to release "son-surum"
+        if: github.ref == 'refs/heads/main' && matrix.runner == 'macos-latest'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ditto -c -k --sequesterRsrc dist Igne-mac.zip
+          gh release view son-surum >/dev/null 2>&1 || gh release create son-surum --prerelease --title "Son sürüm (Mac)" --notes "main dalının son Mac derlemesi. Her push'ta güncellenir."
+          gh release upload son-surum Igne-mac.zip --clobber
 
   windows:
     needs: tests
